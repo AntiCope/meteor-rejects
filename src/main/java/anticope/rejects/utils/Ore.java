@@ -20,7 +20,9 @@ import net.minecraft.util.valueproviders.IntProvider;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.FeatureSorter;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.feature.AbstractOreFeature;
 import net.minecraft.world.level.levelgen.feature.ScatteredOreFeature;
@@ -32,7 +34,6 @@ import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 import net.minecraft.world.level.levelgen.placement.RarityFilter;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import java.util.*;
-
 
 public class Ore {
 
@@ -49,6 +50,9 @@ public class Ore {
     public static final  List<Setting<Boolean>>   oreSettings = new ArrayList<>(Arrays.asList(coal, iron, gold, redstone, diamond, lapis, copper, emerald, quartz, debris));
 
     public static Map<ResourceKey<Biome>, List<Ore>> getRegistry(Dimension dimension) {
+        if (Minecraft.getInstance().level == null) {
+            return Collections.emptyMap();
+        }
 
         HolderLookup.Provider registry = VanillaRegistries.createWorldLookup();
         HolderLookup.RegistryLookup<PlacedFeature> features = registry.lookupOrThrow(Registries.PLACED_FEATURE);
@@ -59,54 +63,60 @@ public class Ore {
             case Nether -> reg.get(LevelStem.NETHER);
             case End -> reg.get(LevelStem.END);
         };
+        if (dim == null) {
+            return Collections.emptyMap();
+        }
 
-        var biomes = dim.generator().getBiomeSource().possibleBiomes();
+        ChunkGenerator generator = dim.generator();
+        var biomes = generator.getBiomeSource().possibleBiomes();
         var biomes1 = biomes.stream().toList();
 
         List<FeatureSorter.StepFeatureData> indexer = FeatureSorter.buildFeaturesPerStep(
                 biomes1, biomeEntry -> biomeEntry.value().getGenerationSettings().features(), true
         );
 
+        int undergroundOresStep = GenerationStep.Decoration.UNDERGROUND_ORES.ordinal();
+        int undergroundDecorationStep = GenerationStep.Decoration.UNDERGROUND_DECORATION.ordinal();
 
         Map<PlacedFeature, Ore> featureToOre = new HashMap<>();
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_COAL_LOWER, 6, coal, new Color(47, 44, 54));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_COAL_UPPER, 6, coal, new Color(47, 44, 54));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_IRON_MIDDLE, 6, iron, new Color(236, 173, 119));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_IRON_SMALL, 6, iron, new Color(236, 173, 119));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_IRON_UPPER, 6, iron, new Color(236, 173, 119));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_GOLD, 6, gold, new Color(247, 229, 30));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_GOLD_LOWER, 6, gold, new Color(247, 229, 30));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_GOLD_EXTRA, 6, gold, new Color(247, 229, 30));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_GOLD_NETHER, 7, gold, new Color(247, 229, 30));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_GOLD_DELTAS, 7, gold, new Color(247, 229, 30));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_REDSTONE, 6, redstone, new Color(245, 7, 23));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_REDSTONE_LOWER, 6, redstone, new Color(245, 7, 23));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_DIAMOND, 6, diamond, new Color(33, 244, 255));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_DIAMOND_BURIED, 6, diamond, new Color(33, 244, 255));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_DIAMOND_LARGE, 6, diamond, new Color(33, 244, 255));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_DIAMOND_MEDIUM, 6, diamond, new Color(33, 244, 255));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_LAPIS, 6, lapis, new Color(8, 26, 189));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_LAPIS_BURIED, 6, lapis, new Color(8, 26, 189));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_COPPER, 6, copper, new Color(239, 151, 0));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_COPPER_LARGE, 6, copper, new Color(239, 151, 0));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_EMERALD, 6, emerald, new Color(27, 209, 45));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_QUARTZ_NETHER, 7, quartz, new Color(205, 205, 205));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_QUARTZ_DELTAS, 7, quartz, new Color(205, 205, 205));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_ANCIENT_DEBRIS_SMALL, 7, debris, new Color(209, 27, 245));
-        registerOre(featureToOre, indexer, features, OrePlacements.ORE_ANCIENT_DEBRIS_LARGE, 7, debris, new Color(209, 27, 245));
-
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_COAL_LOWER, undergroundOresStep, coal, new Color(47, 44, 54));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_COAL_UPPER, undergroundOresStep, coal, new Color(47, 44, 54));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_IRON_MIDDLE, undergroundOresStep, iron, new Color(236, 173, 119));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_IRON_SMALL, undergroundOresStep, iron, new Color(236, 173, 119));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_IRON_UPPER, undergroundOresStep, iron, new Color(236, 173, 119));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_GOLD, undergroundOresStep, gold, new Color(247, 229, 30));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_GOLD_LOWER, undergroundOresStep, gold, new Color(247, 229, 30));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_GOLD_EXTRA, undergroundOresStep, gold, new Color(247, 229, 30));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_GOLD_NETHER, undergroundDecorationStep, gold, new Color(247, 229, 30));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_GOLD_DELTAS, undergroundDecorationStep, gold, new Color(247, 229, 30));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_REDSTONE, undergroundOresStep, redstone, new Color(245, 7, 23));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_REDSTONE_LOWER, undergroundOresStep, redstone, new Color(245, 7, 23));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_DIAMOND, undergroundOresStep, diamond, new Color(33, 244, 255));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_DIAMOND_BURIED, undergroundOresStep, diamond, new Color(33, 244, 255));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_DIAMOND_LARGE, undergroundOresStep, diamond, new Color(33, 244, 255));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_DIAMOND_MEDIUM, undergroundOresStep, diamond, new Color(33, 244, 255));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_LAPIS, undergroundOresStep, lapis, new Color(8, 26, 189));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_LAPIS_BURIED, undergroundOresStep, lapis, new Color(8, 26, 189));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_COPPER, undergroundOresStep, copper, new Color(239, 151, 0));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_COPPER_LARGE, undergroundOresStep, copper, new Color(239, 151, 0));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_EMERALD, undergroundOresStep, emerald, new Color(27, 209, 45));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_QUARTZ_NETHER, undergroundDecorationStep, quartz, new Color(205, 205, 205));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_QUARTZ_DELTAS, undergroundDecorationStep, quartz, new Color(205, 205, 205));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_ANCIENT_DEBRIS_SMALL, undergroundDecorationStep, debris, new Color(209, 27, 245));
+        registerOre(featureToOre, indexer, features, generator, OrePlacements.ORE_ANCIENT_DEBRIS_LARGE, undergroundDecorationStep, debris, new Color(209, 27, 245));
 
         Map<ResourceKey<Biome>, List<Ore>> biomeOreMap = new HashMap<>();
 
         biomes1.forEach(biome -> {
-            biomeOreMap.put(biome.unwrapKey().get(), new ArrayList<>());
-            biome.value().getGenerationSettings().features().stream()
-                    .flatMap(HolderSet::stream)
-                    .map(Holder::value)
-                    .filter(featureToOre::containsKey)
-                    .forEach(feature -> {
-                        biomeOreMap.get(biome.unwrapKey().get()).add(featureToOre.get(feature));
-                    });
+            biome.unwrapKey().ifPresent(biomeKey -> {
+                List<Ore> ores = new ArrayList<>();
+                biome.value().getGenerationSettings().features().stream()
+                        .flatMap(HolderSet::stream)
+                        .map(Holder::value)
+                        .filter(featureToOre::containsKey)
+                        .forEach(feature -> ores.add(featureToOre.get(feature)));
+                biomeOreMap.put(biomeKey, ores);
+            });
         });
         return biomeOreMap;
     }
@@ -115,17 +125,19 @@ public class Ore {
             Map<PlacedFeature, Ore> map,
             List<FeatureSorter.StepFeatureData> indexer,
             HolderLookup.RegistryLookup<PlacedFeature> oreRegistry,
+            ChunkGenerator generator,
             ResourceKey<PlacedFeature> oreKey,
             int genStep,
             Setting<Boolean> active,
             Color color
     ) {
+        if (genStep < 0 || genStep >= indexer.size()) return;
+
         var orePlacement = oreRegistry.getOrThrow(oreKey).value();
-
         int index = indexer.get(genStep).indexMapping().applyAsInt(orePlacement);
+        if (index < 0) return;
 
-        Ore ore = new Ore(orePlacement, genStep, index, active, color);
-
+        Ore ore = new Ore(orePlacement, generator, genStep, index, active, color);
         map.put(orePlacement, ore);
     }
 
@@ -141,14 +153,14 @@ public class Ore {
     public Color color;
     public boolean scattered;
 
-    private Ore(PlacedFeature feature, int step, int index, Setting<Boolean> active, Color color) {
+    private Ore(PlacedFeature feature, ChunkGenerator generator, int step, int index, Setting<Boolean> active, Color color) {
         this.step = step;
         this.index = index;
         this.active = active;
         this.color = color;
         int bottom = Minecraft.getInstance().level.getMinY();
         int height = Minecraft.getInstance().level.dimensionType().logicalHeight();
-        this.heightContext = new WorldGenerationContext(null, LevelHeightAccessor.create(bottom, height));
+        this.heightContext = new WorldGenerationContext(generator, LevelHeightAccessor.create(bottom, height));
 
         for (PlacementModifier modifier : feature.placement()) {
             if (modifier instanceof CountPlacement) {
@@ -162,8 +174,6 @@ public class Ore {
             }
         }
 
-        // 26.3: the "feature configurations" package was removed. Ore features now carry their
-        // own target states / size / discard chance directly (AbstractOreFeature).
         if (feature.feature().value() instanceof AbstractOreFeature oreFeature) {
             this.discardOnAirChance = oreFeature.discardChanceOnAirExposure();
             this.size = oreFeature.size();

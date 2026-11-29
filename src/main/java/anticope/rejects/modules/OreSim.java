@@ -20,6 +20,7 @@ import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.QuartPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
@@ -37,6 +38,7 @@ import java.util.stream.Collectors;
 public class OreSim extends Module {
 
     private final Map<Long, Map<Ore, Set<Vec3>>> chunkRenderers = new ConcurrentHashMap<>();
+    private ClientLevel trackedLevel;
     private Seed worldSeed = null;
     private Map<ResourceKey<Biome>, List<Ore>> oreConfig;
     public List<BlockPos> oreGoals = new ArrayList<>();
@@ -71,7 +73,6 @@ public class OreSim extends Module {
             .defaultValue(false)
             .build()
     );
-
 
     public OreSim() {
         super(MeteorRejectsAddon.CATEGORY, "ore-sim", "Xray on crack.");
@@ -136,7 +137,26 @@ public class OreSim extends Module {
 
     @EventHandler
     private void onTick(TickEvent.Pre event) {
-        if (mc.player == null || mc.level == null || oreConfig == null) return;
+        ClientLevel level = mc.level;
+
+        if (level != trackedLevel) {
+            chunkRenderers.clear();
+            oreGoals.clear();
+
+            if (level != null && mc.player != null) {
+                reload();
+            } else if (level == null) {
+                trackedLevel = null;
+            }
+        }
+
+        if (level != null) {
+            chunkRenderers.keySet().removeIf(chunkKey ->
+                    !level.hasChunk(ChunkPos.getX(chunkKey), ChunkPos.getZ(chunkKey))
+            );
+        }
+
+        if (mc.player == null || level == null || oreConfig == null) return;
 
         if (baritone() && BaritoneAPI.getProvider().getPrimaryBaritone().getMineProcess().isActive()) {
             oreGoals.clear();
@@ -171,6 +191,7 @@ public class OreSim extends Module {
         if (Seeds.get().getSeed() == null) {
             error("No seed found. To set a seed do .seed <seed>");
             this.toggle();
+            return;
         }
         reload();
     }
@@ -178,7 +199,9 @@ public class OreSim extends Module {
     @Override
     public void onDeactivate() {
         this.chunkRenderers.clear();
+        this.oreGoals.clear();
         this.oreConfig = null;
+        this.trackedLevel = null;
     }
 
     @EventHandler
@@ -202,8 +225,9 @@ public class OreSim extends Module {
     }
 
     private void reload() {
+        trackedLevel = mc.level;
         Seed seed = Seeds.get().getSeed();
-        if (seed == null) return;
+        if (seed == null || mc.level == null) return;
         worldSeed = seed;
         oreConfig = Ore.getRegistry(PlayerUtils.getDimension());
 
@@ -225,7 +249,7 @@ public class OreSim extends Module {
 
         ClientLevel world = mc.level;
 
-        if (chunkRenderers.containsKey(chunkKey) || world == null) {
+        if (chunkRenderers.containsKey(chunkKey) || world == null || oreConfig == null || worldSeed == null) {
             return;
         }
 
@@ -234,8 +258,8 @@ public class OreSim extends Module {
             ChunkAccess chunkxx = world.getChunk(chunkPosx.x(), chunkPosx.z(), ChunkStatus.BIOMES, false);
             if (chunkxx == null) return;
 
-            for(LevelChunkSection chunkSection : chunkxx.getSections()) {
-                chunkSection.getBiomes().getAll(entry -> biomes.add(entry.unwrapKey().get()));
+            for (LevelChunkSection chunkSection : chunkxx.getSections()) {
+                chunkSection.getBiomes().getAll(entry -> entry.unwrapKey().ifPresent(biomes::add));
             }
         });
         Set<Ore> oreSet = biomes.stream().flatMap(b -> getDefaultOres(b).stream()).collect(Collectors.toSet());
@@ -248,6 +272,7 @@ public class OreSim extends Module {
         HashMap<Ore, Set<Vec3>> h = new HashMap<>();
 
         for (Ore ore : oreSet) {
+            if (ore.heightProvider == null) continue;
 
             HashSet<Vec3> ores = new HashSet<>();
 
@@ -264,11 +289,15 @@ public class OreSim extends Module {
                 int x = random.nextInt(16) + chunkX;
                 int z = random.nextInt(16) + chunkZ;
                 int y = ore.heightProvider.sample(random, ore.heightContext);
-                BlockPos origin = new BlockPos(x,y,z);
+                BlockPos origin = new BlockPos(x, y, z);
 
-                ResourceKey<Biome> biome = chunk.getNoiseBiome(x,y,z).unwrapKey().get();
+                ResourceKey<Biome> biome = chunk.getNoiseBiome(
+                        QuartPos.fromBlock(x),
+                        QuartPos.fromBlock(y),
+                        QuartPos.fromBlock(z)
+                ).unwrapKey().orElse(null);
 
-                if (!getDefaultOres(biome).contains(ore)) {
+                if (biome == null || !getDefaultOres(biome).contains(ore)) {
                     continue;
                 }
 
@@ -286,16 +315,15 @@ public class OreSim extends Module {
     }
 
     private List<Ore> getDefaultOres(ResourceKey<Biome> biomeRegistryKey) {
+        if (oreConfig == null || oreConfig.isEmpty()) {
+            return Collections.emptyList();
+        }
         if (oreConfig.containsKey(biomeRegistryKey)) {
             return oreConfig.get(biomeRegistryKey);
         } else {
-            return this.oreConfig.values().stream().findAny().get();
+            return this.oreConfig.values().stream().findAny().orElse(Collections.emptyList());
         }
     }
-
-    // ====================================
-    // Mojang code
-    // ====================================
 
     private ArrayList<Vec3> generateNormal(ClientLevel world, WorldgenRandom random, BlockPos blockPos, int veinSize, float discardOnAir) {
         float f = random.nextFloat() * 3.1415927F;
@@ -331,6 +359,9 @@ public class OreSim extends Module {
         double[] ds = new double[veinSize * 4];
 
         ArrayList<Vec3> poses = new ArrayList<>();
+
+        int minY = world.getMinY();
+        int maxY = minY + world.getHeight();
 
         int n;
         double p;
@@ -396,7 +427,7 @@ public class OreSim extends Module {
                                         if (!bitSet.get(an)) {
                                             bitSet.set(an);
                                             mutable.set(ah, aj, al);
-                                            if (aj >= -64 && aj < 320 && (airCheck.get() == AirCheck.OFF || world.getBlockState(mutable).canOcclude())) {
+                                            if (aj >= minY && aj < maxY && (airCheck.get() == AirCheck.OFF || world.getBlockState(mutable).canOcclude())) {
                                                 if (shouldPlace(world, mutable, discardOnAir, random)) {
                                                     poses.add(new Vec3(ah, aj, al));
                                                 }

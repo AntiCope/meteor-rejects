@@ -36,37 +36,59 @@ public class Seeds extends System<Seeds> {
 
     public Seed getSeed() {
         if (mc.hasSingleplayerServer() && mc.getSingleplayerServer() != null) {
-            MCVersion version = MCVersion.fromString(mc.getSingleplayerServer().getServerVersion());
-            if (version == null)
+            String serverVer = mc.getSingleplayerServer().getServerVersion();
+            String extracted = Seed.extractVersionString(serverVer);
+            MCVersion version = Seed.resolveMCVersion(extracted != null ? extracted : serverVer);
+            if (version == null) {
                 version = MCVersion.latest();
-            return new Seed(mc.getSingleplayerServer().overworld().getSeed(), version);
+            }
+            String displayVer = extracted != null ? extracted : (serverVer != null && !serverVer.isBlank() ? serverVer : "26.3");
+            return new Seed(mc.getSingleplayerServer().overworld().getSeed(), version, displayVer);
         }
 
         return seeds.get(Utils.getWorldName());
     }
 
     public void setSeed(String seed, MCVersion version) {
+        setSeed(seed, version, version != null ? version.name : "26.3");
+    }
+
+    public void setSeed(String seed, MCVersion version, String versionName) {
         if (mc.hasSingleplayerServer()) return;
 
         long numSeed = toSeed(seed);
-        seeds.put(Utils.getWorldName(), new Seed(numSeed, version));
+        seeds.put(Utils.getWorldName(), new Seed(numSeed, version, versionName));
         MeteorClient.EVENT_BUS.post(SeedChangedEvent.get(numSeed));
+    }
+
+    public void setSeed(String seed, String versionStr) {
+        if (mc.hasSingleplayerServer()) return;
+
+        String extracted = Seed.extractVersionString(versionStr);
+        MCVersion resolved = Seed.resolveMCVersion(extracted != null ? extracted : versionStr);
+        if (resolved == null) {
+            sendInvalidVersionWarning(seed, versionStr);
+            setSeed(seed, MCVersion.latest(), "26.3");
+            return;
+        }
+        String displayVer = extracted != null ? extracted : versionStr.trim();
+        setSeed(seed, resolved, displayVer);
     }
 
     public void setSeed(String seed) {
         if (mc.hasSingleplayerServer()) return;
 
         ServerData server = mc.getCurrentServer();
-        MCVersion ver = null;
-        if (server != null)
-            ver = MCVersion.fromString(server.version.getString());
+        String rawVer = server != null ? server.version.getString() : null;
+        String extracted = Seed.extractVersionString(rawVer);
+        MCVersion ver = Seed.resolveMCVersion(extracted != null ? extracted : rawVer);
         if (ver == null) {
-            String targetVer = "unknown";
-            if (server != null) targetVer = server.version.getString();
+            String targetVer = rawVer != null && !rawVer.isBlank() ? rawVer : "unknown";
             sendInvalidVersionWarning(seed, targetVer);
-            ver = MCVersion.latest();
+            setSeed(seed, MCVersion.latest(), "26.3");
+            return;
         }
-        setSeed(seed, ver);
+        setSeed(seed, ver, extracted != null ? extracted : ver.name);
     }
 
     @Override
@@ -87,7 +109,6 @@ public class Seeds extends System<Seeds> {
         return this;
     }
 
-    // https://minecraft.wiki/w/Seed_(level_generation)#Java_Edition
     private static long toSeed(String inSeed) {
         try {
             return Long.parseLong(inSeed);
@@ -97,7 +118,7 @@ public class Seeds extends System<Seeds> {
     }
 
     private static void sendInvalidVersionWarning(String seed, String targetVer) {
-        MutableComponent msg = Component.literal(String.format("Couldn't resolve minecraft version \"%s\". Using %s instead. If you wish to change the version run: ", targetVer, MCVersion.latest().name));
+        MutableComponent msg = Component.literal(String.format("Couldn't resolve minecraft version \"%s\". Using 26.3 instead. If you wish to change the version run: ", targetVer));
         String cmd = String.format("%sseed %s ", Config.get().prefix, seed);
         MutableComponent cmdText = Component.literal(cmd+"<version>");
         cmdText.setStyle(cmdText.getStyle()
